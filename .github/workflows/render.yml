@@ -44,9 +44,9 @@ jobs:
           cd work/remotion
           npm ci --no-audit --no-fund --loglevel=error > ../../out/log.txt 2>&1
           npx remotion render src/index.ts Reel ../../out/reel.mp4 --props=../props.json --gl=swangle --crf=19 \
-            --audio-bitrate=192k --concurrency=$(nproc) --log=error >> ../../out/log.txt 2>&1 || { rm -f ../../out/reel.mp4; echo "montaggio non riuscito"; }
+            --audio-bitrate=192k --concurrency=$(nproc) --timeout=300000 --log=error >> ../../out/log.txt 2>&1 || { rm -f ../../out/reel.mp4; echo "montaggio non riuscito"; }
           if [ -f ../still.json ]; then
-            npx remotion still src/index.ts Reel ../../out/copertina.jpg --props=../still.json --frame=0 --gl=swangle \
+            npx remotion still src/index.ts Reel ../../out/copertina.jpg --props=../still.json --frame=0 --timeout=300000 --gl=swangle \
               --image-format=jpeg --jpeg-quality=94 --log=error >> ../../out/log.txt 2>&1 || echo "copertina non riuscita"
           fi
           echo "$(( ($(date +%s) - start) / 60 )) minuti, $(nproc) processori" > ../../out/tempo.txt
