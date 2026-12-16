@@ -1,0 +1,73 @@
+name: Montaggio
+# Monta un video ricevuto cifrato sul ramo job-<id> e lo rimanda cifrato sul ramo done-<id>.
+# Qui arrivano e partono solo file cifrati (AES-256, chiave nel secret RENDER_KEY); il log non stampa i contenuti.
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: Lavoro
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: montaggio
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      ID: ${{ inputs.id }}
+      RENDER_KEY: ${{ secrets.RENDER_KEY }}
+    steps:
+      - name: Controlla il lavoro
+        run: |
+          case "$ID" in (''|*[!a-z0-9-]*) echo "id non valido"; exit 1;; esac
+      - uses: actions/checkout@v4
+        with:
+          ref: job-${{ inputs.id }}
+          path: in
+      - name: Decifra
+        id: decifra
+        run: |
+          mkdir -p work out
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -d -in in/job.enc -pass env:RENDER_KEY | tar xz -C work
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ hashFiles('work/remotion/package-lock.json') }}
+      - name: Monta
+        run: |
+          set -o pipefail
+          start=$(date +%s)
+          cd work/remotion
+          npm ci --no-audit --no-fund --loglevel=error > ../../out/log.txt 2>&1
+          npx remotion render src/index.ts Reel ../../out/reel.mp4 --props=../props.json --gl=swangle --crf=19 \
+            --audio-bitrate=192k --concurrency=$(nproc) --log=error >> ../../out/log.txt 2>&1 || { rm -f ../../out/reel.mp4; echo "montaggio non riuscito"; }
+          if [ -f ../still.json ]; then
+            npx remotion still src/index.ts Reel ../../out/copertina.jpg --props=../still.json --frame=0 --gl=swangle \
+              --image-format=jpeg --jpeg-quality=94 --log=error >> ../../out/log.txt 2>&1 || echo "copertina non riuscita"
+          fi
+          echo "$(( ($(date +%s) - start) / 60 )) minuti, $(nproc) processori" > ../../out/tempo.txt
+          cat ../../out/tempo.txt
+      - name: Rimanda cifrato
+        if: always() && steps.decifra.outcome == 'success'
+        run: |
+          tar czf done.tgz -C out .
+          mkdir -p back && openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -in done.tgz -out back/done.enc -pass env:RENDER_KEY
+          cd back
+          git init -q -b done
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config user.name 'github-actions[bot]'
+          git add done.enc && git commit -qm "Fatto $ID"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/done-$ID
+      - name: Avvisa il bot
+        if: always()
+        env:
+          RENDER_TOKEN: ${{ secrets.RENDER_TOKEN }}
+        run: |
+          curl -sS -o /dev/null -w "%{http_code}\n" -X POST -H "Authorization: Bearer $RENDER_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/torricella76-star/social-trend-bot/actions/workflows/run.yml/dispatches \
+            -d '{"ref":"main","inputs":{"mode":"poll"}}'
